@@ -1,0 +1,37 @@
+# Ajar for the Noctalia shell. A thin front end over the `ajar` command, like the GNOME
+# toggle and the tray icon: it never decides the state itself, it asks `ajar status --json`.
+#
+# Door (bar): left click turns sudo's password off or on, right click opens the menu.
+
+id = "techbysakh963/ajar"
+name = "Ajar"
+version = "1.1.0"
+plugin_api = 48
+author = "techbysakh963"
+license = "MIT"
+icon = "door"
+description = "Leave sudo open on purpose, and close it in one click."
+tags = ["system", "security", "utility"]
+dependencies = ["ajar"]
+
+[[service]]
+id = "state"
+entry = "service.luau"
+
+[[widget]]
+id = "door"
+entry = "door.luau"
+
+[[shortcut]]
+id = "toggle"
+entry = "shortcut.luau"
+
+[[panel]]
+id = "menu"
+entry = "menu.luau"
+width = 330
+height = "content"
+max_height = 330
+placement = "attached"
+position = "auto"
+open_near_click = true

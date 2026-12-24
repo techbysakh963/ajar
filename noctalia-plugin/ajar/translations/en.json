@@ -1,0 +1,34 @@
+{
+  "tile": "Sudo",
+  "door": {
+    "tip": "Click to switch, right-click for more"
+  },
+  "state": {
+    "on": "Sudo is open: no password",
+    "on_reminder": "Sudo is open: no password (reminder at {time})",
+    "off": "Sudo is closed: asks for your password",
+    "external": "Sudo is open, but not by Ajar",
+    "stale": "Sudo is closed (another rule overrides Ajar)",
+    "unknown": "Sudo is probably open (cannot check)",
+    "unavailable": "Ajar is not working"
+  },
+  "hint": {
+    "on": "Any program running as you can become root without asking.",
+    "off": "Opening asks for your password. Closing never does.",
+    "external": "Run \"ajar doctor\" in a terminal to find the rule.",
+    "stale": "Run \"ajar doctor\" in a terminal for details.",
+    "unknown": "sudo will not list your rules. Closing still works.",
+    "unavailable": "The ajar command was not found or did not answer. Reinstall Ajar."
+  },
+  "menu": {
+    "on": "Open sudo",
+    "on_15m": "Open, remind me in 15 minutes",
+    "on_30m": "Open, remind me in 30 minutes",
+    "on_1h": "Open, remind me in 1 hour",
+    "off": "Close sudo",
+    "remind_15m": "Remind me in 15 minutes",
+    "remind_30m": "Remind me in 30 minutes",
+    "remind_1h": "Remind me in 1 hour",
+    "remind_cancel": "No reminder"
+  }
+}
