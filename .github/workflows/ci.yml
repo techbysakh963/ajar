@@ -37,6 +37,19 @@ jobs:
       - name: .deb install / remove / purge
         run: tests/deb-matrix.sh "${{ matrix.image }}"
 
+  arch:
+    needs: lint-and-unit
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed base-devel git polkit python python-gobject libnotify procps-ng
+      - uses: actions/checkout@v4
+      - name: Build the package (makepkg refuses to run as root)
+        run: useradd -m builder && chown -R builder . && runuser -u builder -- tools/build-arch.sh
+      - name: Install, state machine, misuse, removal
+        run: tests/arch.sh --inside dist/ajar-*-any.pkg.tar.zst
+
   curl-pipe:
     needs: lint-and-unit
     runs-on: ubuntu-24.04

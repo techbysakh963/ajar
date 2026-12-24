@@ -1,0 +1,14 @@
+post_install() {
+    echo "ajar: check your system with 'ajar doctor'."
+    if [ -x /usr/bin/noctalia ]; then
+        echo "ajar: for the door in Noctalia's bar, run 'ajar noctalia' as your normal user."
+    fi
+}
+
+# Uninstalling closes the door: turn passwordless sudo off for every user Ajar enabled it for.
+pre_remove() {
+    # env -u: a graphical package manager started through pkexec leaks PKEXEC_UID, and disable
+    # refuses --all when it looks like it was started through pkexec.
+    env -u PKEXEC_UID /usr/lib/ajar/disable --all \
+        || echo "ajar: WARNING: could not remove /etc/sudoers.d/90-ajar-*; remove them by hand" >&2
+}

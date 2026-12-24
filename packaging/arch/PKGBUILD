@@ -1,0 +1,46 @@
+# Maintainer: techbysakh963 <techbysakh@gmail.com>
+pkgname=ajar
+pkgver=1.1.0
+pkgrel=1
+pkgdesc="Switch passwordless sudo on and off from your desktop, with a visible door while it is open"
+arch=(any)
+url="https://github.com/techbysakh963/ajar"
+license=(MIT)
+depends=(bash sudo polkit python python-gobject libnotify procps-ng systemd util-linux)
+optdepends=(
+    'noctalia: door in the bar (run "ajar noctalia" once)'
+    'gnome-shell: Quick Settings toggle'
+    'gtk3: tray icon for KDE, Xfce and other desktops'
+    'libayatana-appindicator: tray icon for KDE, Xfce and other desktops'
+)
+backup=(etc/xdg/autostart/ajar-tray.desktop)
+install=ajar.install
+source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')  # tools/make-release.sh fills this in; tools/build-arch.sh builds a local copy
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    # Arch keeps helper programs in /usr/lib, not /usr/libexec.
+    sed -i 's|/usr/libexec/ajar|/usr/lib/ajar|g' bin/ajar libexec/disable polkit/*.policy
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    local f uuid=ajar@techbysakh963.github.io
+    install -Dm755 bin/ajar tray/ajar-tray -t "$pkgdir/usr/bin"
+    install -Dm755 libexec/enable libexec/disable -t "$pkgdir/usr/lib/ajar"
+    install -Dm644 polkit/*.policy -t "$pkgdir/usr/share/polkit-1/actions"
+    install -Dm755 share/ajar-ask -t "$pkgdir/usr/share/ajar"
+    install -Dm644 data/io.github.techbysakh963.Ajar.desktop -t "$pkgdir/usr/share/applications"
+    install -Dm644 data/ajar-tray.desktop -t "$pkgdir/etc/xdg/autostart"
+    install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+    for f in apps status; do
+        install -Dm644 "data/icons/hicolor/scalable/$f"/*.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/$f"
+    done
+    install -Dm644 gnome-extension/{extension.js,ajarClient.js,metadata.json,stylesheet.css} \
+        -t "$pkgdir/usr/share/gnome-shell/extensions/$uuid"
+    install -Dm644 data/icons/hicolor/scalable/status/*.svg \
+        -t "$pkgdir/usr/share/gnome-shell/extensions/$uuid/icons"
+    install -Dm644 noctalia-plugin/ajar/{plugin.toml,*.luau} -t "$pkgdir/usr/share/ajar/noctalia/ajar"
+    install -Dm644 noctalia-plugin/ajar/translations/*.json -t "$pkgdir/usr/share/ajar/noctalia/ajar/translations"
+}
