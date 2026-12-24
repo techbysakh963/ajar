@@ -30,16 +30,16 @@ Ajar's job is to make that state **deliberate, visible and easy to end**, not to
 | Promise | How |
 |---|---|
 | Turning on always needs an administrator's password | polkit action `io.github.techbysakh963.ajar.enable` is `auth_admin` for every kind of session (active, inactive, remote). Not `auth_admin_keep`: it asks every time. |
-| A program running as you cannot turn it on by itself | The only root code is `/usr/libexec/ajar/enable`, reachable through `pkexec`, which asks polkit, which asks *you* in a system dialog the program cannot fill in. |
+| A program running as you cannot turn it on by itself | The only root code is `/usr/libexec/ajar/enable` (`/usr/lib/ajar/enable` on Arch), reachable through `pkexec`, which asks polkit, which asks *you* in a system dialog the program cannot fill in. |
 | Turning off is instant, but only from your own seat | `…ajar.disable` is `yes` (no password) only for the **active local session**. SSH and inactive sessions must authenticate. |
 | Ajar never gives sudo to someone who lacks it | The enable helper refuses any user who is not already allowed to run everything as root with a password (an admin group, or a sudoers rule). Ajar only removes the prompt. An administrator typing their password into a standard user's dialog does not make that user root. |
 | Nothing in your environment chooses what runs as root | The CLI pins `PATH`, hard-codes the helper paths, and runs as `bash -p` (ignores `BASH_ENV` and exported functions). The front ends call `ajar` by absolute path, never through `PATH`. |
 | One user cannot change another user's state | The helpers act only on the user pkexec reports in `PKEXEC_UID`, which the caller cannot forge. Each user has their own file. |
 | The state you see is the real state | Every front end asks `sudo -n -l` (what sudo itself will do), never a saved flag. If another sudoers rule gives you passwordless sudo, Ajar says **"open by another rule"**, not "off". |
-| "Can't tell" is never shown as "off" | If Ajar's rule exists but sudo refuses to list rules without a password (`Defaults listpw=always`), the state is **unknown** and shown as open, with Turn off available. |
+| "Can't tell" is never shown as "off" | If Ajar's rule exists but sudo refuses to list rules without a password (`Defaults listpw=always`), the state is **unknown** and shown as open, with Turn off available. Arch hides the contents of `/etc/sudoers.d`, so there Ajar learns from `sudo -n -ll` which file a rule comes from. If sudo will not list rules either, and `ajar on` was used without an `ajar off`, it asks sudo to run `true`: if that works without a password, the state is unknown, not off. |
 | A broken rule never reaches sudo | The rule is written to a dotted temp file (sudo ignores names with a dot), checked with `visudo -cf`, then renamed into place atomically. |
 | You can see what happened | Every on, off and reminder is logged: `journalctl -t ajar`. |
-| Uninstalling closes the door | The `.deb`'s `prerm` and `ajar uninstall` both remove every `90-ajar-*` rule first. |
+| Uninstalling closes the door | The `.deb`'s `prerm`, the Arch package's `pre_remove` and `ajar uninstall` all remove every `90-ajar-*` rule first. |
 
 ## What Ajar does not protect
 
@@ -100,6 +100,9 @@ What runs in throwaway containers on all five distributions: the installer (incl
 lockdown), the root helpers, the state machine against that distribution's real sudo, the
 `.deb` install/remove/purge, and the `curl | bash` path with a truncated script and a tampered
 tarball.
+
+The Arch package has its own container test (`tests/arch.sh`): install, the state machine against
+Arch's sudo and its closed `/etc/sudoers.d`, misuse of the helpers, and removal while it is on.
 
 **What is not automated, on purpose:** turning Ajar on through the real password dialog. An
 automated test that can succeed at that would be a test that grants root without a human. The

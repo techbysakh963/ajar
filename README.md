@@ -5,7 +5,7 @@
 <h1 align="center">Ajar</h1>
 
 <p align="center"><b>Leave sudo open on purpose, and close it in one click.</b><br>
-A switch for passwordless sudo on Linux desktops: GNOME, Xfce, KDE and the command line.</p>
+A switch for passwordless sudo on Linux desktops: GNOME, Xfce, KDE, Noctalia and the command line.</p>
 
 <p align="center">
   <img src="screenshots/hero.jpg" width="800" alt="A real GNOME top bar: an amber open door glows next to the network, volume and power icons, meaning sudo is currently passwordless">
@@ -31,14 +31,25 @@ worse. **Ajar** is the middle ground:
 **Debian, Ubuntu, Kali** — the package (recommended):
 
 ```bash
-curl -fsSLO https://github.com/techbysakh963/ajar/releases/download/v1.0.1/ajar_1.0.1_all.deb
-sudo apt install ./ajar_1.0.1_all.deb
+curl -fsSLO https://github.com/techbysakh963/ajar/releases/download/v1.1.0/ajar_1.1.0_all.deb
+sudo apt install ./ajar_1.1.0_all.deb
 ```
 
-**Or the installer** (shows every change and asks before making it):
+**Arch, CachyOS** — build the package from this repository, then install it:
 
 ```bash
-curl -fsSL https://github.com/techbysakh963/ajar/releases/download/v1.0.1/install.sh | bash
+git clone https://github.com/techbysakh963/ajar && cd ajar
+tools/build-arch.sh
+sudo pacman -U dist/ajar-1.1.0-1-any.pkg.tar.zst
+```
+
+With the [Noctalia](https://noctalia.dev) shell (niri, Hyprland, Sway…), run `ajar noctalia` once,
+then add **Ajar** to your bar in Noctalia's settings.
+
+**Or the installer**, on Debian, Ubuntu and Kali (shows every change and asks before making it):
+
+```bash
+curl -fsSL https://github.com/techbysakh963/ajar/releases/download/v1.1.0/install.sh | bash
 ```
 
 | Option | |
@@ -78,11 +89,15 @@ $ ajar doctor        # explains anything unusual: missing pkexec, no polkit agen
 $ journalctl -t ajar # every change, with time and user
 ```
 
+**In Noctalia**, click the door in the bar to turn it on or off, and right-click it for the
+reminders. There is a tile for the control center too.
+
 ## How it works
 
 ```
  GNOME toggle ─┐
- tray icon ────┼──> ajar (CLI) ──> pkexec ──> polkit: password? ──> /usr/libexec/ajar/enable
+ tray icon ────┤
+ Noctalia door ┼──> ajar (CLI) ──> pkexec ──> polkit: password? ──> /usr/libexec/ajar/enable
  terminal ─────┘        │                                            writes /etc/sudoers.d/90-ajar-<you>
                         └──> sudo -n -l   (the real state, asked of sudo itself)
 ```
@@ -93,6 +108,8 @@ $ journalctl -t ajar # every change, with time and user
   gives you passwordless sudo, Ajar says so (*"open by another rule"*) instead of pretending.
 - **polkit decides.** Turning on is `auth_admin` everywhere. Turning off is free only for the
   user at the machine (active local session); SSH sessions must authenticate.
+- **Arch keeps the helpers in `/usr/lib/ajar`** and hides the contents of `/etc/sudoers.d`, so there
+  Ajar asks sudo which file each rule comes from (`sudo -n -ll`).
 - **Only two short scripts run as root.** Everything else runs as you.
 
 Full threat model, including what Ajar does **not** protect: **[SECURITY.md](SECURITY.md)**.
@@ -106,7 +123,8 @@ Full threat model, including what Ajar does **not** protect: **[SECURITY.md](SEC
 | Debian 13 | GNOME 48 | Quick Settings toggle | VM |
 | Debian 12 | GNOME 43 | tray (needs the AppIndicator extension) | VM |
 | Kali rolling | Xfce | tray | VM |
-| all of the above | none (server) | `ajar` CLI | containers, every commit |
+| Arch, CachyOS | niri with Noctalia 5.5+ | door in the bar | container (package), separate Noctalia session (door) |
+| Debian, Ubuntu, Kali | none (server) | `ajar` CLI | containers, every commit |
 
 sudo 1.9.13 – 1.9.17 and **sudo-rs** (Ubuntu 26.04) are supported. Other Debian-based
 distributions and desktops with a system tray should work; please
@@ -146,6 +164,7 @@ amber door, turn it off after.
 ```bash
 ajar uninstall          # script install: turns sudo back to normal first, removes every file
 sudo apt remove ajar    # package install: same
+sudo pacman -Rs ajar    # Arch: same (run `ajar noctalia remove` first if you use Noctalia)
 ```
 
 ## Contributing
