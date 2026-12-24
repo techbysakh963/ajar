@@ -4,7 +4,9 @@ and GNOME with an AppIndicator extension. A thin front end over the `ajar` CLI: 
 decides the state itself, it asks `ajar status --json` after every action."""
 import json
 import os
+import subprocess
 import sys
+import time
 
 import gi
 gi.require_version('Gtk', '3.0')
@@ -94,6 +96,28 @@ def gnome_toggle_active():
     return EXTENSION_UUID in settings.get_strv('enabled-extensions')
 
 
+def noctalia_door_active():
+    """`ajar noctalia` put a door in Noctalia's bar: a second one in its tray would confuse.
+
+    At login the tray can start before Noctalia does, so give it a few seconds."""
+    if not os.path.exists(os.path.join(GLib.get_user_config_dir(), 'ajar', 'noctalia-door')):
+        return False
+    for _ in range(20):
+        if subprocess.run(['/usr/bin/pgrep', '-u', str(os.getuid()), '-x', 'noctalia'],
+                          stdout=subprocess.DEVNULL, check=False).returncode == 0:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def sudoers_changed_at():
+    """Arch hides the contents of sudoers.d, so it cannot be watched, but its time can be read."""
+    try:
+        return os.stat('/etc/sudoers.d').st_mtime_ns
+    except OSError:
+        return None
+
+
 def parse_status(text):
     try:
         st = json.loads(text)
@@ -150,6 +174,9 @@ class AjarTray:
             Gio.FileMonitorFlags.NONE, None)
         self.monitor.connect('changed', lambda *_: self.refresh_soon())
         self._soon = 0
+        if not os.access('/etc/sudoers.d', os.R_OK):
+            self.changed_at = sudoers_changed_at()
+            GLib.timeout_add_seconds(2, self._check_changed)
         GLib.timeout_add_seconds(POLL_SECONDS, lambda: self.refresh() or True)
         self.refresh()
 
@@ -186,6 +213,13 @@ class AjarTray:
     def refresh_soon(self):
         if not self._soon:
             self._soon = GLib.timeout_add(300, self._soon_done)
+
+    def _check_changed(self):
+        now = sudoers_changed_at()
+        if now != self.changed_at:
+            self.changed_at = now
+            self.refresh()
+        return True
 
     def _soon_done(self):
         self._soon = 0
@@ -243,8 +277,12 @@ def main():
     if '--force' not in sys.argv and (gnome_toggle_active() or enable_gnome_toggle_once()):
         print('ajar-tray: the GNOME Quick Settings toggle is active; not starting the tray icon.')
         return 0
+    if '--force' not in sys.argv and noctalia_door_active():
+        print('ajar-tray: the door in Noctalia is active; not starting the tray icon.')
+        return 0
     if Indicator is None and not hasattr(Gtk, 'StatusIcon'):
-        print('ajar-tray: no tray support (install gir1.2-ayatanaappindicator3-0.1)', file=sys.stderr)
+        print('ajar-tray: no tray support (install gir1.2-ayatanaappindicator3-0.1, '
+              'or libayatana-appindicator on Arch)', file=sys.stderr)
         return 1
     AjarTray()
     Gtk.main()

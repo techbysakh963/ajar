@@ -80,6 +80,9 @@ main() {
     local want_ext=0 want_tray=1
     (( gnome_ver >= 45 && gnome_ver <= 50 )) && want_ext=1
 
+    if command -v pacman >/dev/null && ! command -v apt-get >/dev/null; then
+        warn "on Arch and CachyOS, install the package instead: see packaging/arch in the source."; return 1
+    fi
     command -v apt-get >/dev/null || { warn "this installer supports Debian, Ubuntu and Kali (apt)."; return 1; }
     if command -v dpkg-query >/dev/null && dpkg-query -W -f='${Status}' ajar 2>/dev/null | grep -q installed; then
         say "The ajar .deb package is installed; update it with apt instead of this script."; return 1

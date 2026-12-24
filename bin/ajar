@@ -7,7 +7,7 @@ set -uo pipefail
 # (`bash -p` above also ignores BASH_ENV and functions exported into the environment.)
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 
-readonly VERSION="1.0.1"
+readonly VERSION="1.1.0"
 readonly LIBEXEC=/usr/libexec/ajar
 readonly SUDOERS_D=/etc/sudoers.d
 readonly PKEXEC=/usr/bin/pkexec
@@ -20,8 +20,10 @@ Usage: ajar <command> [options]
   on [--remind DURATION]   Let sudo run without a password (asks for your password once).
                            --remind 30m  notify you after 30 minutes that it is still on.
   off                      sudo asks for a password again.
+                           on/off --notify  also show problems as a notification (for shortcuts).
   status [--json]          Show the real state, as sudo itself reports it.
   remind DURATION|cancel   Set or cancel the "still on" reminder.
+  noctalia [remove]        Add the door to the Noctalia shell (or take it out).
   doctor                   Check this system and explain anything that blocks Ajar.
   uninstall                Remove Ajar (turns passwordless sudo off first).
   version
@@ -31,9 +33,17 @@ EOF
 }
 
 say()  { printf '%s\n' "$*"; }
-err()  { printf 'ajar: %s\n' "$*" >&2; }
+NOTIFY_ERRORS=0
+err()  {
+    printf 'ajar: %s\n' "$*" >&2
+    (( NOTIFY_ERRORS )) && notify normal io.github.techbysakh963.Ajar "Ajar" "$*"
+    return 0
+}
 log()  { logger -t ajar -- "$*" 2>/dev/null || true; }
 me()   { id -un; }
+is_arch() { command -v pacman >/dev/null && ! command -v apt-get >/dev/null; }
+# pkg_cmd <debian package> <arch package>: how to install something on this system
+pkg_cmd() { if is_arch; then say "sudo pacman -S $2"; else say "sudo apt install $1"; fi; }
 
 # ---------------------------------------------------------------- state ----
 
@@ -90,6 +100,25 @@ sudo_flavor() {
 
 rule_file() { printf '%s/90-ajar-%s' "$SUDOERS_D" "$(me)"; }
 
+# Is Ajar's rule one of the rules sudo is using? Arch ships /etc/sudoers.d as 0750, which hides
+# our file from us, but sudo's long listing names the file each rule comes from.
+rule_listed_by_sudo() {
+    # Not a pipe: `grep -q` stops reading at the match, and pipefail would report that as a failure.
+    local out; out="$(LC_ALL=C sudo -n -ll 2>/dev/null)" || return 1
+    grep -qxF "Sudoers entry: $(rule_file)" <<<"$out"
+}
+
+# Where sudoers.d is hidden, `ajar on` notes the time here. It is only a hint, for the reminder's
+# text and for knowing when to ask sudo twice (below). It never decides the state.
+since_file() { printf '%s/ajar/on-since' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
+
+# sudo would not list the rules and we cannot see our file either: "off", or "cannot tell"?
+# Ask sudo to run `true`; -k makes it ignore a password typed a moment ago. Only after an
+# `ajar on` without an `ajar off`, because sudo logs every refusal.
+sudo_is_open_anyway() {
+    [[ ! -x "$SUDOERS_D" && -e "$(since_file)" ]] && sudo -n -k true 2>/dev/null
+}
+
 # Sets globals: STATE (off|on|external|stale|unknown), OURS, EXTERNAL, NARROW
 #   unknown: Ajar's rule exists but `sudo -n -l` would not answer (e.g. Defaults listpw=always),
 #            so the real state cannot be read. Front ends show it as OPEN, never as off.
@@ -101,8 +130,10 @@ read_state() {
         listed=1
         read -r count noauth narrow < <(parse_sudo_l <<<"$out")
         (( count > 0 || noauth )) && effective=1
+        (( count > 0 && ! OURS )) && [[ ! -x "$SUDOERS_D" ]] && rule_listed_by_sudo && OURS=1
         (( count > OURS || noauth )) && EXTERNAL=1
         NARROW=$narrow
+    elif (( ! OURS )) && sudo_is_open_anyway; then OURS=1
     fi
     if   (( effective && OURS ));  then STATE=on
     elif (( effective ));          then STATE=external
@@ -188,8 +219,9 @@ notify() {
     return 0
 }
 
-on_since() {   # "HH:MM" and minutes since Ajar's rule was written (file mtime is user-visible)
-    local t; t="$(stat -c %Y "$(rule_file)" 2>/dev/null)" || return 1
+# "HH:MM" and minutes since Ajar's rule was written: the file's time, or our own note of it.
+on_since() {
+    local t; t="$(stat -c %Y "$(rule_file)" 2>/dev/null || stat -c %Y "$(since_file)" 2>/dev/null)" || return 1
     printf '%s %s\n' "$(date -d "@$t" +%H:%M)" "$(( ($(date +%s) - t) / 60 ))"
 }
 
@@ -258,7 +290,7 @@ cmd_fire_reminder() {
 
 pkexec_run() {   # pkexec_run <helper>; returns pkexec's status
     if [[ ! -x "$PKEXEC" ]]; then
-        err "pkexec is not installed. On Debian: sudo apt install pkexec"
+        err "pkexec is not installed. Install it with: $(pkg_cmd pkexec polkit)"
         return 3
     fi
     "$PKEXEC" "$LIBEXEC/$1"
@@ -270,6 +302,7 @@ cmd_on() {
         case "$1" in
             --remind) remind="${2:-}"; shift 2 || { err "--remind needs a duration"; return 2; } ;;
             --remind=*) remind="${1#*=}"; shift ;;
+            --notify) NOTIFY_ERRORS=1; shift ;;
             *) err "unknown option '$1'"; return 2 ;;
         esac
     done
@@ -279,8 +312,10 @@ cmd_on() {
     if [[ "$STATE" != on ]]; then
         pkexec_run enable; local rc=$?
         case $rc in
-            0) ;;
-            126) err "cancelled: authentication was dismissed."; return 126 ;;
+            0) if [[ ! -x "$SUDOERS_D" ]]; then
+                   mkdir -p "$(dirname "$(since_file)")" && : > "$(since_file)"
+               fi ;;
+            126) NOTIFY_ERRORS=0; err "cancelled: authentication was dismissed."; return 126 ;;
             127) err "not authorized (or no polkit authentication agent is running). Try 'ajar doctor'."; return 127 ;;
             *) err "turning on failed (pkexec exit $rc)."; return "$rc" ;;
         esac
@@ -303,6 +338,7 @@ cmd_on() {
 }
 
 cmd_off() {
+    [[ "${1:-}" == --notify ]] && NOTIFY_ERRORS=1
     read_state
     systemctl --user stop "$UNIT.timer" 2>/dev/null
     # A reminder already on screen would still offer "Turn off" for something that is off.
@@ -315,6 +351,7 @@ cmd_off() {
         pkexec_run disable; local rc=$?
         (( rc == 0 )) || { err "turning off failed (pkexec exit $rc). Remote or inactive sessions must authenticate."; return "$rc"; }
         sudo -k 2>/dev/null
+        rm -f "$(since_file)"
         read_state
     fi
     case "$STATE" in
@@ -338,18 +375,19 @@ cmd_doctor() {
 
     local flavor; flavor="$(sudo_flavor)"
     if [[ "$flavor" == none ]]; then
-        bad "sudo is not installed. As root: apt install sudo && usermod -aG sudo $(me), then log out and in."
+        if is_arch; then bad "sudo is not installed. As root: pacman -S sudo && usermod -aG wheel $(me), then log out and in."
+        else bad "sudo is not installed. As root: apt install sudo && usermod -aG sudo $(me), then log out and in."; fi
     else pass "sudo: $flavor"; fi
 
     if id -nG | tr ' ' '\n' | grep -qxE 'sudo|admin|wheel'; then
         pass "$(me) is in an admin group ($(id -nG | tr ' ' '\n' | grep -xE 'sudo|admin|wheel' | paste -sd,))"
     else
-        bad "$(me) is not in the sudo group. Polkit will ask for the ROOT password, and the rule Ajar writes is your only sudo access."
+        bad "$(me) is not in the $(is_arch && echo wheel || echo sudo) group. Polkit will ask for the ROOT password, and the rule Ajar writes is your only sudo access."
     fi
     id -nG | tr ' ' '\n' | grep -qx empower && note "$(me) is in systemd's 'empower' group: polkit allows every action without a password, including turning Ajar on."
 
     if command -v pkexec >/dev/null; then pass "pkexec: $(command -v pkexec)"
-    else bad "pkexec is missing (Debian 12+: sudo apt install pkexec)"; fi
+    else bad "pkexec is missing: $(pkg_cmd pkexec polkit)"; fi
     if [[ -x "$LIBEXEC/enable" && -x "$LIBEXEC/disable" ]]; then pass "helpers: $LIBEXEC"
     else bad "helpers missing in $LIBEXEC; reinstall Ajar"; fi
     if command -v pkaction >/dev/null && pkaction --action-id io.github.techbysakh963.ajar.enable >/dev/null 2>&1; then
@@ -367,8 +405,11 @@ cmd_doctor() {
 
     local agent
     agent="$(pgrep -l '^(gnome-shell|polkit-gnome-au|polkit-kde-auth|polkit-mate-aut|lxpolkit|lxqt-policykit|xfce-polkit|mate-polkit|polkit-agent-he|cinnamon)$' 2>/dev/null | head -1 | cut -d' ' -f2)"
+    # Noctalia has its own password dialog, which can be switched off in its settings.
+    [[ -z "$agent" ]] && noctalia_running \
+        && grep -qE '^[[:space:]]*polkit_agent = true' <<<"$(noctalia config export full 2>/dev/null)" && agent=noctalia
     if [[ -n "$agent" ]]; then pass "polkit authentication agent running ($agent)"
-    elif [[ -t 0 ]]; then note "no graphical polkit agent found; 'ajar on' still works in a terminal, but the tray icon cannot ask for your password. Install policykit-1-gnome or mate-polkit."
+    elif [[ -t 0 ]]; then note "no graphical polkit agent found; 'ajar on' still works in a terminal, but the tray icon cannot ask for your password. Install one: $(pkg_cmd mate-polkit mate-polkit)$(noctalia_running && printf ', or turn on "Polkit agent" in Noctalia'"'"'s settings')."
     else bad "no polkit authentication agent found"; fi
 
     read_state
@@ -391,22 +432,61 @@ cmd_doctor() {
         local gv; gv="$(gnome-shell --version 2>/dev/null | grep -oE '[0-9]+' | head -1)"
         if (( gv >= 45 && gv <= 50 )); then pass "desktop: GNOME $gv (Quick Settings toggle supported)"
         else note "desktop: GNOME $gv (use the tray icon; the toggle needs GNOME 45-50)"; fi
+    elif noctalia_running; then
+        if noctalia_door_enabled; then pass "desktop: $de with Noctalia (door enabled)"
+        else note "desktop: $de with Noctalia: run 'ajar noctalia' to add the door to your bar"; fi
     else pass "desktop: $de (tray icon)"; fi
     say ""; say "$ok ok, $warn to look at."
     return $(( warn > 0 ))
+}
+
+# ------------------------------------------------------------- noctalia ---
+
+readonly NOCTALIA_PLUGIN="techbysakh963/ajar"
+noctalia_running() { command -v noctalia >/dev/null && pgrep -u "$(id -u)" -x noctalia >/dev/null; }
+# Remembered so the tray icon steps aside: two doors in one bar would be confusing.
+noctalia_flag() { printf '%s/ajar/noctalia-door' "${XDG_CONFIG_HOME:-$HOME/.config}"; }
+noctalia_door_enabled() { [[ -e "$(noctalia_flag)" ]]; }
+
+cmd_noctalia() {
+    local dir="" d flag; flag="$(noctalia_flag)"
+    noctalia_running || { err "Noctalia is not running."; return 1; }
+    if [[ "${1:-}" == remove ]]; then
+        noctalia msg plugins disable "$NOCTALIA_PLUGIN" >/dev/null 2>&1
+        noctalia msg plugins source remove ajar >/dev/null 2>&1
+        rm -f "$flag"
+        say "Removed from Noctalia. If the door is still listed in your bar's widgets, remove it there."
+        return 0
+    fi
+    [[ -z "${1:-}" ]] || { err "unknown option '$1'"; return 2; }
+    for d in /usr/share/ajar/noctalia /usr/local/share/ajar/noctalia; do
+        [[ -f "$d/ajar/plugin.toml" ]] && { dir="$d"; break; }
+    done
+    [[ -n "$dir" ]] || { err "the Noctalia files are missing. For now only the Arch package includes them."; return 1; }
+    grep -q '^ajar ' <<<"$(noctalia msg plugins source list 2>/dev/null)" \
+        || noctalia msg plugins source add ajar path "$dir" >/dev/null \
+        || { err "Noctalia did not accept the plugin folder $dir"; return 1; }
+    noctalia msg plugins enable "$NOCTALIA_PLUGIN" >/dev/null \
+        || { err "Noctalia could not enable the plugin (it needs Noctalia 5.5 or newer)."; return 1; }
+    mkdir -p "$(dirname "$flag")" && : > "$flag"
+    say "The door is ready in Noctalia. Put it in your bar: Settings, Bar, Add widget, Ajar."
 }
 
 # ----------------------------------------------------------------- main ---
 
 case "${1:-}" in
     on)     shift; cmd_on "$@" ;;
-    off)    shift; cmd_off ;;
+    off)    shift; cmd_off "$@" ;;
     status) shift; cmd_status "$@" ;;
     remind) shift; cmd_remind "$@" ;;
+    noctalia) shift; cmd_noctalia "$@" ;;
     doctor) shift; cmd_doctor ;;
     uninstall)
         if dpkg-query -W -f='${Status}' ajar 2>/dev/null | grep -q 'ok installed'; then
             say "Ajar was installed as a package. Remove it with: sudo apt remove ajar"
+        elif command -v pacman >/dev/null && pacman -Qq ajar >/dev/null 2>&1; then
+            noctalia_door_enabled && say "First take the door out of Noctalia: ajar noctalia remove"
+            say "Ajar was installed as a package. Remove it with: sudo pacman -Rs ajar"
         elif [[ -f /usr/local/share/ajar/install.sh ]]; then
             exec sudo bash /usr/local/share/ajar/install.sh --uninstall
         else err "no installation found"; exit 1; fi ;;
